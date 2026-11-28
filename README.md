@@ -1,22 +1,53 @@
-# MergeMoney Backend 
 
+# MergeMoney – Backend REST API
 
-MergeMoney Backend is a Node.js and Express.js REST API server that powers the MergeMoney platform. It provides secure authentication, group expense management, personal finance tracking, subscription handling, and settlement calculations.
+![Node.js](https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)
+![Express](https://img.shields.io/badge/Express.js-000000?style=for-the-badge&logo=express)
+![MongoDB](https://img.shields.io/badge/MongoDB-47A248?style=for-the-badge&logo=mongodb&logoColor=white)
+![JWT](https://img.shields.io/badge/JWT-Authentication-000000?style=for-the-badge)
 
-## 📋 Table of Contents
+MergeMoney Backend is a Node.js and Express.js REST API that powers the MergeMoney expense-sharing platform. It manages authentication, group expenses, access permissions and settlement calculations using MongoDB and Mongoose.
+
+## Project Links
+
+- [Live frontend application](https://merge-money-client.vercel.app)
+- [Frontend repository](https://github.com/Shivvvk/MergeMoney-Client)
+- [Backend repository](https://github.com/Shivvvk/MergeMoney-Server)
+
+## Problem Statement
+
+Shared expenses can become difficult to manage when multiple people pay different amounts. MergeMoney centralizes expense records and calculates outstanding balances, helping groups understand who owes whom without relying on manual calculations.
+
+## Real-World Use Cases
+
+- Roommates splitting rent and utility bills.
+- Students sharing accommodation and food expenses.
+- Friends managing travel and event expenses.
+- Teams tracking shared purchases and reimbursements.
+
+## Table of Contents
 
 - [Features](#features)
+- [Backend Architecture](#backend-architecture)
+- [Expense and Settlement Workflow](#expense-and-settlement-workflow)
 - [Project Structure](#project-structure)
 - [Technologies](#technologies)
 - [Getting Started](#getting-started)
-- [API Endpoints](#api-endpoints)
-- [Installation](#installation)
 - [Environment Variables](#environment-variables)
+- [API Endpoints](#api-endpoints)
 - [Database Schemas](#database-schemas)
+- [Security Features](#security-features)
+- [Available Scripts](#available-scripts)
+- [Error Handling](#error-handling)
+- [Troubleshooting](#troubleshooting)
+- [Future Enhancements](#future-enhancements)
 - [Contributing](#contributing)
 - [License](#license)
+- [Support](#support)
 
-## ✨ Features
+---
+
+## Features
 
 - **User Authentication**: JWT-based authentication with Google OAuth 2.0 support
 - **Group Management**: Create, update, and manage expense groups with multiple members
@@ -27,7 +58,53 @@ MergeMoney Backend is a Node.js and Express.js REST API server that powers the M
 - **Error Handling**: Centralized error handling with meaningful error messages
 - **Security**: Password hashing with bcryptjs, JWT token validation, CORS enabled
 
-## 📁 Project Structure
+## Backend Architecture
+
+The documented structure separates HTTP routing, request handling, business logic and database access.
+
+```text
+React Frontend
+      |
+      v
+Express REST API / Routes
+      |
+      v
+Authentication, Authorization & Validation
+      |
+      v
+Controllers / Services
+      |
+      v
+Data Access Objects (DAO)
+      |
+      v
+Mongoose Models / MongoDB
+```
+
+| Layer | Responsibility |
+|---|---|
+| Routes | Define HTTP endpoints |
+| Middleware | Handle cross-cutting concerns such as authentication and errors |
+| Validators | Check incoming request data |
+| Controllers | Coordinate request handling and responses |
+| Services | Encapsulate business logic |
+| DAO | Encapsulate database operations |
+| Models | Define document structure and relationships |
+
+## Expense and Settlement Workflow
+
+1. A user authenticates and creates or joins an expense group.
+2. A group member records an expense, including the payer and split details.
+3. The backend validates the request and applicable permissions.
+4. Expense records are stored in MongoDB.
+5. Settlement calculations determine outstanding obligations.
+6. Members can review and record completed settlements.
+
+### Illustrative settlement example
+
+If one member pays 1,200 for a shared expense split equally among three members, each person's share is 400. The other two members each owe the payer 400. This illustrates the intended settlement behavior, not a verified API response.
+
+## Project Structure
 
 ```
 expense-server/
@@ -79,9 +156,10 @@ expense-server/
 ├── .gitignore
 ├── package.json
 └── README.md
+
 ```
 
-## 🛠 Technologies
+## Technologies
 
 - **Node.js** - JavaScript runtime environment
 - **Express.js** - Web application framework
@@ -95,27 +173,29 @@ expense-server/
 - **CORS** - Cross-Origin Resource Sharing
 - **Express Validator** - Input validation middleware
 
-## 🚀 Getting Started
+## Getting Started
 
 ### Prerequisites
 
-- Node.js v14 or higher
+- A supported Node.js LTS release compatible with package.json (check the project requirements)
 - npm or yarn package manager
 - MongoDB instance (local or MongoDB Atlas cloud)
-- Google OAuth credentials from [Google Cloud Console](https://console.cloud.google.com)
+- Google OAuth credentials from [Google Cloud Console](https://console.cloud.google.com/)
 
 ### Quick Start
 
-```bash
+```
 # 1. Clone the repository
-git clone <repository-url>
-cd expense-server
+git clone https://github.com/Shivvvk/MergeMoney-Server.git
+cd MergeMoney-Server
+# If needed, navigate into expense-server (the folder containing package.json).
 
 # 2. Install dependencies
 npm install
 
 # 3. Create .env file
 cp .env.example .env
+# Windows PowerShell: Copy-Item .env.example .env
 
 # 4. Update .env with your configuration
 # (See Environment Variables section below)
@@ -126,11 +206,11 @@ npm start
 # Server runs on http://localhost:5000
 ```
 
-## ⚙️ Environment Variables
+## Environment Variables
 
 Create a `.env` file in the `expense-server` directory:
 
-```env
+```
 # Server Configuration
 PORT=5000
 NODE_ENV=development
@@ -162,21 +242,24 @@ CORS_ORIGIN=http://localhost:5173
 LOG_LEVEL=debug
 ```
 
-## 📡 API Endpoints
+## API Endpoints
+
+The following endpoint reference is retained from the original documentation. Confirm route prefixes, payloads and authentication requirements against the actual Express route definitions before integrating.
 
 ### Authentication Endpoints
 
-| Method | Endpoint | Description | Auth Required |
-|--------|----------|-------------|----------------|
-| POST | `/auth/register` | Register new user | No |
-| POST | `/auth/login` | Login with email & password | No |
-| POST | `/auth/google` | Google OAuth login | No |
-| POST | `/auth/logout` | Logout user | Yes |
-| GET | `/auth/me` | Get current user profile | Yes |
-| POST | `/auth/refresh-token` | Refresh JWT token | Yes |
+| **Method** | **Endpoint**          | **Description**             | **Auth Required** |
+| ---------- | --------------------- | --------------------------- | ----------------- |
+| POST       | `/auth/register`      | Register new user           | No                |
+| POST       | `/auth/login`         | Login with email & password | No                |
+| POST       | `/auth/google`        | Google OAuth login          | No                |
+| POST       | `/auth/logout`        | Logout user                 | Yes               |
+| GET        | `/auth/me`            | Get current user profile    | Yes               |
+| POST       | `/auth/refresh-token` | Refresh JWT token           | Yes               |
 
 **Register Example:**
-```json
+
+```
 POST /auth/register
 {
   "name": "kundan",
@@ -186,7 +269,8 @@ POST /auth/register
 ```
 
 **Login Example:**
-```json
+
+```
 POST /auth/login
 {
   "email": "abc123@example.com",
@@ -196,18 +280,19 @@ POST /auth/login
 
 ### Group Endpoints
 
-| Method | Endpoint | Description | Auth Required |
-|--------|----------|-------------|----------------|
-| POST | `/groups/create` | Create new group | Yes |
-| GET | `/groups` | Get all user's groups | Yes |
-| GET | `/groups/:groupId` | Get group details | Yes |
-| PUT | `/groups/:groupId` | Update group | Yes |
-| DELETE | `/groups/:groupId` | Delete group | Yes |
-| POST | `/groups/:groupId/members` | Add member to group | Yes |
-| DELETE | `/groups/:groupId/members/:memberId` | Remove member | Yes |
+| **Method** | **Endpoint**                         | **Description**       | **Auth Required** |
+| ---------- | ------------------------------------ | --------------------- | ----------------- |
+| POST       | `/groups/create`                     | Create new group      | Yes               |
+| GET        | `/groups`                            | Get all user's groups | Yes               |
+| GET        | `/groups/:groupId`                   | Get group details     | Yes               |
+| PUT        | `/groups/:groupId`                   | Update group          | Yes               |
+| DELETE     | `/groups/:groupId`                   | Delete group          | Yes               |
+| POST       | `/groups/:groupId/members`           | Add member to group   | Yes               |
+| DELETE     | `/groups/:groupId/members/:memberId` | Remove member         | Yes               |
 
 **Create Group Example:**
-```json
+
+```
 POST /groups/create
 {
   "name": "Trip to Thailand",
@@ -218,16 +303,17 @@ POST /groups/create
 
 ### Expense Endpoints
 
-| Method | Endpoint | Description | Auth Required |
-|--------|----------|-------------|----------------|
-| POST | `/expenses/create` | Create new expense | Yes |
-| GET | `/expenses/group/:groupId` | Get group expenses | Yes |
-| GET | `/expenses/:expenseId` | Get expense details | Yes |
-| PUT | `/expenses/:expenseId` | Update expense | Yes |
-| DELETE | `/expenses/:expenseId` | Delete expense | Yes |
+| **Method** | **Endpoint**               | **Description**     | **Auth Required** |
+| ---------- | -------------------------- | ------------------- | ----------------- |
+| POST       | `/expenses/create`         | Create new expense  | Yes               |
+| GET        | `/expenses/group/:groupId` | Get group expenses  | Yes               |
+| GET        | `/expenses/:expenseId`     | Get expense details | Yes               |
+| PUT        | `/expenses/:expenseId`     | Update expense      | Yes               |
+| DELETE     | `/expenses/:expenseId`     | Delete expense      | Yes               |
 
 **Create Expense Example:**
-```json
+
+```
 POST /expenses/create
 {
   "groupId": "group_id",
@@ -242,14 +328,15 @@ POST /expenses/create
 
 ### Settlement Endpoints
 
-| Method | Endpoint | Description | Auth Required |
-|--------|----------|-------------|----------------|
-| GET | `/settlements/group/:groupId` | Get settlement summary | Yes |
-| POST | `/settlements/settle/:groupId` | Mark settlement complete | Yes |
-| GET | `/settlements/history/:groupId` | Get settlement history | Yes |
+| **Method** | **Endpoint**                    | **Description**          | **Auth Required** |
+| ---------- | ------------------------------- | ------------------------ | ----------------- |
+| GET        | `/settlements/group/:groupId`   | Get settlement summary   | Yes               |
+| POST       | `/settlements/settle/:groupId`  | Mark settlement complete | Yes               |
+| GET        | `/settlements/history/:groupId` | Get settlement history   | Yes               |
 
 **Settlement Response Example:**
-```json
+
+```
 GET /settlements/group/:groupId
 {
   "groupId": "group_id",
@@ -264,10 +351,13 @@ GET /settlements/group/:groupId
 }
 ```
 
-## 🗄️ Database Schemas
+## Database Schemas
+
+These are conceptual schema summaries from the original documentation, not executable Mongoose definitions.
 
 ### User Schema
-```javascript
+
+```
 {
   _id: ObjectId,
   name: String,
@@ -281,7 +371,8 @@ GET /settlements/group/:groupId
 ```
 
 ### Group Schema
-```javascript
+
+```
 {
   _id: ObjectId,
   name: String,
@@ -294,7 +385,8 @@ GET /settlements/group/:groupId
 ```
 
 ### Expense Schema
-```javascript
+
+```
 {
   _id: ObjectId,
   groupId: ObjectId (Group reference),
@@ -315,7 +407,8 @@ GET /settlements/group/:groupId
 ```
 
 ### Settlement Schema
-```javascript
+
+```
 {
   _id: ObjectId,
   groupId: ObjectId (Group reference),
@@ -328,7 +421,9 @@ GET /settlements/group/:groupId
 }
 ```
 
-## 🔒 Security Features
+## Security Features
+
+Never commit real credentials or `.env` files. Use a strong random JWT secret and restrict production CORS origins. Backend authorization must enforce group membership and permissions independently of frontend route protection.
 
 - **Password Hashing**: Bcryptjs with salt rounds of 10
 - **JWT Authentication**: Secure token-based authentication
@@ -337,9 +432,11 @@ GET /settlements/group/:groupId
 - **Error Messages**: Generic error messages to prevent information leakage
 - **Rate Limiting**: Consider implementing for production
 
-## 📝 Available Scripts
+## Available Scripts
 
-```bash
+Check `package.json` for the scripts available in your checkout.
+
+```
 # Start server
 npm start
 
@@ -356,11 +453,11 @@ npm run lint
 npm run lint:fix
 ```
 
-## 🐛 Error Handling
+## Error Handling
 
 All errors return a consistent JSON format:
 
-```json
+```
 {
   "success": false,
   "message": "Error description",
@@ -370,23 +467,46 @@ All errors return a consistent JSON format:
 ```
 
 Common error codes:
+
 - `INVALID_INPUT` - Validation failed
 - `UNAUTHORIZED` - Missing or invalid authentication
 - `FORBIDDEN` - Insufficient permissions
 - `NOT_FOUND` - Resource not found
 - `INTERNAL_ERROR` - Server error
 
-## 🤝 Contributing
+## Troubleshooting
+
+| Issue | Suggested check |
+|---|---|
+| Database connection failure | Verify MongoDB is running and the connection URI is correct |
+| Unauthorized request | Check token validity and the authentication middleware |
+| CORS error | Confirm the frontend origin is allowed by the backend |
+| OAuth failure | Verify Google credentials and configured origins or callback settings |
+| Port conflict | Check whether another process is using the configured port |
+
+## Future Enhancements
+
+- [ ] Production rate limiting
+- [ ] Automated API integration tests
+- [ ] OpenAPI / Swagger documentation
+- [ ] Structured monitoring and logging improvements
+- [ ] CI/CD quality checks
+
+## Contributing
 
 1. Create a feature branch (`git checkout -b feature/AmazingFeature`)
 2. Commit your changes (`git commit -m 'Add AmazingFeature'`)
 3. Push to the branch (`git push origin feature/AmazingFeature`)
 4. Open a Pull Request
 
-## 📝 License
+## License
 
-This project is licensed under the MIT License.
+The original documentation identifies the license as MIT. Refer to the repository LICENSE file to confirm the applicable terms.
 
-## 📧 Support
+## Support
 
 For issues or questions, please open an issue on GitHub or contact the development team.
+
+---
+
+**MergeMoney — Simplifying shared expenses, one group at a time.**

@@ -1,3 +1,6 @@
+const { isDeepStrictEqual } = require('node:util');
+const userDao = require('../dao/userDao');
+const { emailKey } = require('../utils/identity');
 const expenseDao = require('../dao/expenseDao');
 const Group = require('../model/group');
 const { validationResult } = require('express-validator');
@@ -52,8 +55,16 @@ const expenseController = {
                 });
             }
 
+            // A member may have been removed since the expense form was opened.
+            const eligible = new Set(await userDao.expenseMembers(group.membersEmail));
+            if (![user.email, paidBy, ...splits.map(s => s.memberEmail)].every(email => eligible.has(emailKey(email)))) {
+                return response.status(400).json({
+                    message: 'The payer and all split participants must have active group accounts. Refresh the group and try again.'
+                });
+            }
+
             // Validate that paidBy exists in splits
-            const paidBySplit = splits.find(s => s.memberEmail === paidBy);
+            const paidBySplit = splits.find(s => emailKey(s.memberEmail) === emailKey(paidBy));
             if (!paidBySplit) {
                 return response.status(400).json({
                     message: 'Person who paid must also be in the split'
@@ -192,6 +203,21 @@ const expenseController = {
                 return response.status(403).json({
                     message: 'Access denied: Only the expense creator, payer, or group admin can update this expense'
                 });
+            }
+
+            if (paidBy !== undefined || splits !== undefined) {
+                const eligible = new Set(await userDao.expenseMembers(group.membersEmail));
+                const changedPayer = paidBy !== undefined && emailKey(paidBy) !== emailKey(expense.paidBy);
+                // Allow unrelated edits while keeping inactive members' prior shares unchanged.
+                const inactiveShares = entries => entries
+                    .filter(s => !eligible.has(emailKey(s.memberEmail)))
+                    .map(s => [emailKey(s.memberEmail), s.amountOwed])
+                    .sort();
+                if ((changedPayer && !eligible.has(emailKey(paidBy))) ||
+                    (splits !== undefined && (!Array.isArray(splits) ||
+                        !isDeepStrictEqual(inactiveShares(splits), inactiveShares(expense.splits))))) {
+                    return response.status(400).json({ message: 'Inactive members cannot receive new or changed shares.' });
+                }
             }
 
             // Validate splits sum

@@ -21,6 +21,7 @@ test('UPI settlement via protected HTTP routes', async t => {
     await Payment.init();
     const app = express();
     app.use(express.json(), require('cookie-parser')());
+    app.use('/groups', require('../src/routes/groupRoutes'));
     app.use('/auth', require('../src/routes/authRoutes'));
     app.use('/profile', require('../src/routes/profileRoutes'));
     app.use('/expenses', require('../src/routes/expenseRoutes'));
@@ -112,4 +113,25 @@ test('UPI settlement via protected HTTP routes', async t => {
     assert.deepEqual(await summary(), []);
     await to('/profile/upi', { upiId: '' });
     assert.equal((await to('/profile/get-user-info')).user.upiId, undefined);
+
+    // Simulate a direct account deletion while a group and a draft still reference it.
+    const former = 'Former@example.com';
+    const account = await User.create({ email: former, name: 'Former' });
+    await Group.updateOne({ _id: groupId }, { $push: { membersEmail: former.toUpperCase() } });
+    const trip = {
+        groupId, title: 'Transport', amount: 1999.98, paidBy: payer,
+        splits: [payer.toLowerCase(), former].map(memberEmail => ({ memberEmail, amountOwed: 999.99 }))
+    };
+    await from('/expenses/create', trip, 201);
+    await User.deleteOne({ _id: account._id });
+    const detail = await from('/groups/' + groupId);
+    assert.deepEqual(detail.expenseMembers, [payer.toLowerCase(), payee.toLowerCase()]);
+    await from('/expenses/create', trip, 400);
+    await from('/expenses/create', { ...trip, paidBy: former }, 400);
+    await from('/expenses/create', {
+        ...trip, splits: [payer, payee].map(memberEmail => ({ memberEmail, amountOwed: 999.99 }))
+    }, 201);
+    const balances = (await from('/expenses/settlement/' + groupId)).settlement.balances;
+    assert.equal(balances.find(b => b.member === former.toLowerCase()).balance, -999.99);
+    assert.equal(balances.find(b => b.member === payer.toLowerCase()).balance, 1999.98);
 });

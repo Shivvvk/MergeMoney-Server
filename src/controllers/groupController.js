@@ -93,7 +93,9 @@ const groupController = {
                 return response.status(403).json({ message: "Access denied: You are not a member of this group" });
             }
             
-            response.status(200).json(group);
+            const expenseMembers = await userDao.expenseMembers(group.membersEmail);
+            response.set('Cache-Control', 'private, no-store');
+            response.status(200).json({ ...group.toObject(), expenseMembers });
         } catch (error) {
             console.error('[CONTROLLER] Error fetching group:', error);
             response.status(500).json({ message: "Error fetching group", error: error.message });

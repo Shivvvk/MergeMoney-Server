@@ -2,6 +2,20 @@ const { emailKey, caseInsensitive } = require('../utils/identity');
 const User = require('../model/user');
 
 const userDao = {
+    // Group invitations and historical splits survive account deletion.
+    // Only unambiguous, currently registered accounts can take on new shares.
+    expenseMembers: async (emails) => {
+        const keys = [...new Set(emails.map(emailKey).filter(Boolean))];
+        const users = await User.find({ email: { $in: keys } }, 'email')
+            .collation(caseInsensitive).lean();
+        const counts = new Map();
+        for (const user of users) {
+            const key = emailKey(user.email);
+            counts.set(key, (counts.get(key) || 0) + 1);
+        }
+        return keys.filter(key => counts.get(key) === 1);
+    },
+
     findByEmail: async (email) => {
         const key = emailKey(email);
         if (!key) return null;

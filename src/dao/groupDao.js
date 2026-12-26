@@ -1,3 +1,4 @@
+const { emailKey, caseInsensitive } = require('../utils/identity');
 const Group = require("../model/group");
 
 const groupDao = {
@@ -16,18 +17,18 @@ const groupDao = {
 
     addMembers: async (groupId, ...membersEmails) => {
         return await Group.findByIdAndUpdate(groupId, {
-            $addToSet: { membersEmail: { $each: membersEmails }}
-        }, { new: true });
+            $addToSet: { membersEmail: { $each: membersEmails.map(emailKey) }}
+        }, { new: true, collation: caseInsensitive });
     },
 
     removeMembers: async (groupId, ...membersEmails) => {
         return await Group.findByIdAndUpdate(groupId, {
-            $pull: { membersEmail: { $in: membersEmails } }
-        }, { new: true });
+            $pull: { membersEmail: { $in: membersEmails.map(emailKey) } }
+        }, { new: true, collation: caseInsensitive });
     },
 
     getGroupByEmail: async (email) => {
-        return await Group.find({ membersEmail: email });
+        return await Group.find({ membersEmail: emailKey(email) }).collation(caseInsensitive);
     },
 
     getGroupById: async (groupId) => {
@@ -63,14 +64,14 @@ const groupDao = {
             // sort them to preserve order across
             // pagination requests, and then perform
             // skip and limit to get results of desired page.
-            Group.find({ membersEmail: email })
+            Group.find({ membersEmail: emailKey(email) }).collation(caseInsensitive)
                 .sort(sortOptions)
                 .skip(skip)
                 .limit(limit),
             
             // Count how many records are there in the collection
             // with the given email
-            Group.countDocuments({ membersEmail: email }), 
+            Group.countDocuments({ membersEmail: emailKey(email) }).collation(caseInsensitive),
         ]);
 
         return { groups, totalCount };

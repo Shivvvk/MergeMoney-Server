@@ -1,25 +1,27 @@
 const SettlementPayment = require('../model/settlementPayment');
 const Group = require('../model/group');
-const User = require('../model/user');
+const userDao = require('../dao/userDao');
+const { emailKey, caseInsensitive, validUpi } = require('../utils/identity');
 const expenseDao = require('../dao/expenseDao');
 
-// In-memory mutex per (groupId, payer, payee) to prevent race conditions during concurrent payment creation
-const pairLocks = new Map();
+// A shared group version makes concurrent writers conflict and retry with
+// fresh balances, including when requests reach different server instances.
+function withSettlement(groupId, work) {
+    return Group.db.transaction(async session => {
+        const group = await Group.findById(groupId).session(session);
+        if (!group) return { status: 404, body: { message: 'Group not found' } };
+        const summary = await expenseDao.calculateGroupSettlement(groupId, session);
+        const result = await work(session, summary, group.membersEmail.map(emailKey));
+        if (result.status < 300) {
+            await Group.updateOne({ _id: groupId }, { $inc: { __v: 1 } }, { session });
+        }
+        return result;
+    });
+}
 
-async function withPairLock(lockKey, fn) {
-    while (pairLocks.has(lockKey)) {
-        await pairLocks.get(lockKey);
-    }
-    let resolveLock;
-    const lockPromise = new Promise(resolve => { resolveLock = resolve; });
-    pairLocks.set(lockKey, lockPromise);
-
-    try {
-        return await fn();
-    } finally {
-        pairLocks.delete(lockKey);
-        resolveLock();
-    }
+function capacity(balances, payer, payee) {
+    const balance = email => balances.find(b => b.member === email)?.balance || 0;
+    return { debt: -balance(payer), credit: balance(payee) };
 }
 
 const settlementPaymentController = {
@@ -34,14 +36,15 @@ const settlementPaymentController = {
             const user = request.user;
             const { groupId, payeeEmail, amount } = request.body;
 
-            if (!groupId || !payeeEmail || amount === undefined) {
+            if (!groupId || !emailKey(payeeEmail) || amount === undefined) {
                 return response.status(400).json({
                     message: 'groupId, payeeEmail, and amount are required'
                 });
             }
 
             const parsedAmount = Number(amount);
-            if (isNaN(parsedAmount) || parsedAmount <= 0) {
+            if (!['number', 'string'].includes(typeof amount) || !Number.isFinite(parsedAmount) ||
+                parsedAmount < 0.01 || !/^\d+(\.\d{1,2})?$/.test(String(amount))) {
                 return response.status(400).json({
                     message: 'Amount must be a positive number greater than 0'
                 });
@@ -57,8 +60,8 @@ const settlementPaymentController = {
                 });
             }
 
-            const normalizedPayer = user.email.toLowerCase();
-            const normalizedPayee = payeeEmail.toLowerCase();
+            const normalizedPayer = emailKey(user.email);
+            const normalizedPayee = emailKey(payeeEmail);
 
             // Verify payer membership
             const isPayerMember = group.membersEmail.some(m => m.toLowerCase() === normalizedPayer);
@@ -83,7 +86,7 @@ const settlementPaymentController = {
             }
 
             // Fetch payee user details
-            const payeeUser = await User.findOne({ email: normalizedPayee });
+            const payeeUser = await userDao.findByEmail(normalizedPayee);
             if (!payeeUser) {
                 return response.status(404).json({
                     message: 'Payee account not found'
@@ -91,40 +94,47 @@ const settlementPaymentController = {
             }
 
             // Require payee to have a saved UPI ID
-            if (!payeeUser.upiId || payeeUser.upiId.trim() === '') {
+            if (!validUpi(payeeUser.upiId)) {
                 return response.status(400).json({
                     message: 'Payee has not set up a UPI ID yet. They must add a UPI ID in their profile to receive payments.'
                 });
             }
 
             // Fetch payer user document
-            const payerUser = await User.findOne({ email: normalizedPayer });
-            if (!payerUser) {
+            const payerUser = await userDao.findByEmail(normalizedPayer);
+            if (!payerUser || !payerUser._id.equals(user._id)) {
                 return response.status(404).json({
                     message: 'Payer account not found'
                 });
             }
 
             // Check outstanding balance to prevent overpayment
-            const lockKey = `${groupId}:${normalizedPayer}:${normalizedPayee}`;
-            const result = await withPairLock(lockKey, async () => {
-                const settlementData = await expenseDao.calculateGroupSettlement(groupId);
+            const result = await withSettlement(groupId, async (session, settlementData, members) => {
+                if (!members.includes(normalizedPayer) || !members.includes(normalizedPayee)) {
+                    return { status: 403, body: { message: 'Both parties must be group members' } };
+                }
                 const suggested = settlementData.settlements.find(
                     s => s.from.toLowerCase() === normalizedPayer && s.to.toLowerCase() === normalizedPayee
                 );
 
                 const totalOwed = suggested ? suggested.amount : 0;
 
-                // Subtract any in-flight (pending or submitted) payments for this pair
-                const inFlightPayments = await SettlementPayment.find({
+                // Suggestions can change when other pairs settle. Reserve both
+                // members' outstanding amounts as well as this specific pair.
+                const active = await SettlementPayment.find({
                     groupId,
-                    payerEmail: normalizedPayer,
-                    payeeEmail: normalizedPayee,
+                    $or: [{ payerEmail: normalizedPayer }, { payeeEmail: normalizedPayee }],
                     status: { $in: ['pending', 'submitted'] }
-                });
-
-                const inFlightAmount = inFlightPayments.reduce((sum, p) => sum + p.amount, 0);
-                const maxPayable = Math.max(0, Math.round((totalOwed - inFlightAmount) * 100) / 100);
+                }).session(session);
+                const outgoing = p => p.payerEmail === normalizedPayer;
+                const incoming = p => p.payeeEmail === normalizedPayee;
+                const reserved = matches => active.filter(matches).reduce((sum, p) => sum + p.amount, 0);
+                const { debt, credit } = capacity(settlementData.balances, normalizedPayer, normalizedPayee);
+                const maxPayable = Math.round(100 * Math.min(
+                    totalOwed - reserved(p => outgoing(p) && incoming(p)),
+                    debt - reserved(outgoing),
+                    credit - reserved(incoming)
+                )) / 100;
 
                 if (maxPayable <= 0) {
                     return {
@@ -152,10 +162,10 @@ const settlementPaymentController = {
                     cu: 'INR',
                     tn: `MergeMoney: ${group.name} settlement`
                 });
-                const upiLink = `upi://pay?${upiParams.toString()}`;
+                const upiLink = `upi://pay?${upiParams.toString().replace(/\+/g, '%20')}`;
 
                 // Create SettlementPayment in 'pending' status
-                const newPayment = await SettlementPayment.create({
+                const [newPayment] = await SettlementPayment.create([{
                     groupId,
                     payerId: payerUser._id,
                     payeeId: payeeUser._id,
@@ -165,7 +175,7 @@ const settlementPaymentController = {
                     currency: 'INR',
                     status: 'pending',
                     upiLink
-                });
+                }], { session });
 
                 return {
                     status: 201,
@@ -204,7 +214,7 @@ const settlementPaymentController = {
                 });
             }
 
-            const trimmedRef = upiTransactionRef.trim();
+            const trimmedRef = upiTransactionRef.trim().toUpperCase();
             // Validate UTR / transaction reference: alphanumeric, 6 to 50 characters
             if (!/^[a-zA-Z0-9\-]{6,50}$/.test(trimmedRef)) {
                 return response.status(400).json({
@@ -212,7 +222,7 @@ const settlementPaymentController = {
                 });
             }
 
-            const payment = await SettlementPayment.findById(paymentId);
+            let payment = await SettlementPayment.findById(paymentId);
             if (!payment) {
                 return response.status(404).json({
                     message: 'Payment request not found'
@@ -220,7 +230,7 @@ const settlementPaymentController = {
             }
 
             // Only payer can submit
-            if (payment.payerEmail.toLowerCase() !== user.email.toLowerCase()) {
+            if (!payment.payerId.equals(user._id)) {
                 return response.status(403).json({
                     message: 'Only the payer can submit the UPI transaction reference'
                 });
@@ -236,7 +246,7 @@ const settlementPaymentController = {
             const existingRef = await SettlementPayment.findOne({
                 upiTransactionRef: trimmedRef,
                 _id: { $ne: payment._id }
-            });
+            }).collation(caseInsensitive);
 
             if (existingRef) {
                 return response.status(400).json({
@@ -244,10 +254,12 @@ const settlementPaymentController = {
                 });
             }
 
-            payment.upiTransactionRef = trimmedRef;
-            payment.status = 'submitted';
-            payment.submittedAt = new Date();
-            await payment.save();
+            payment = await SettlementPayment.findOneAndUpdate(
+                { _id: paymentId, payerId: user._id, status: 'pending' },
+                { $set: { upiTransactionRef: trimmedRef, status: 'submitted', submittedAt: new Date() } },
+                { returnDocument: 'after' }
+            );
+            if (!payment) return response.status(409).json({ message: 'Payment is no longer pending' });
 
             return response.status(200).json({
                 message: 'UPI transaction reference submitted successfully. Awaiting recipient confirmation.',
@@ -276,66 +288,29 @@ const settlementPaymentController = {
         try {
             const user = request.user;
             const { paymentId } = request.params;
-            const normalizedEmail = user.email.toLowerCase();
-
-            // Atomic findOneAndUpdate prevents race conditions and duplicate confirmations
-            const confirmedPayment = await SettlementPayment.findOneAndUpdate(
-                {
-                    _id: paymentId,
-                    payeeEmail: normalizedEmail,
-                    status: 'submitted'
-                },
-                {
-                    $set: {
-                        status: 'confirmed',
-                        confirmedAt: new Date()
-                    }
-                },
-                { new: true }
-            );
-
-            if (confirmedPayment) {
-                return response.status(200).json({
-                    message: 'Payment confirmed successfully. Balances have been updated.',
-                    payment: confirmedPayment
-                });
+            const payment = await SettlementPayment.findById(paymentId);
+            if (!payment) return response.status(404).json({ message: 'Payment request not found' });
+            if (!payment.payeeId.equals(user._id)) {
+                return response.status(403).json({ message: 'Only the recipient can confirm receipt' });
             }
-
-            // Determine specific error reason
-            const existing = await SettlementPayment.findById(paymentId);
-            if (!existing) {
-                return response.status(404).json({
-                    message: 'Payment request not found'
-                });
-            }
-
-            if (existing.payeeEmail.toLowerCase() !== normalizedEmail) {
-                return response.status(403).json({
-                    message: 'Only the intended recipient can confirm this payment'
-                });
-            }
-
-            if (existing.status === 'confirmed') {
-                return response.status(400).json({
-                    message: 'Payment has already been confirmed'
-                });
-            }
-
-            if (existing.status === 'pending') {
-                return response.status(400).json({
-                    message: 'Payment is still in pending status. Payer must submit a transaction reference before confirmation.'
-                });
-            }
-
-            if (existing.status === 'rejected') {
-                return response.status(400).json({
-                    message: 'Payment has already been rejected'
-                });
-            }
-
-            return response.status(400).json({
-                message: `Cannot confirm payment in '${existing.status}' status`
+            const result = await withSettlement(payment.groupId, async (session, summary, members) => {
+                const { payerEmail, payeeEmail, amount } = payment;
+                if (!members.includes(payeeEmail) || !members.includes(payerEmail)) {
+                    return { status: 403, body: { message: 'Both parties must be group members' } };
+                }
+                const { debt, credit } = capacity(summary.balances, payerEmail, payeeEmail);
+                if (amount > Math.min(debt, credit)) {
+                    return { status: 409, body: { message: 'Payment exceeds the current outstanding balance.' } };
+                }
+                const confirmed = await SettlementPayment.findOneAndUpdate(
+                    { _id: paymentId, payeeId: user._id, status: 'submitted', upiTransactionRef: { $ne: null } },
+                    { $set: { status: 'confirmed', confirmedAt: new Date() } },
+                    { returnDocument: 'after', session }
+                );
+                if (!confirmed) return { status: 409, body: { message: 'Payment is not awaiting confirmation' } };
+                return { status: 200, body: { message: 'Receipt confirmed. Balances updated.', payment: confirmed } };
             });
+            return response.status(result.status).json(result.body);
         } catch (error) {
             console.error('Error confirming payment:', error);
             return response.status(500).json({
@@ -354,7 +329,6 @@ const settlementPaymentController = {
             const user = request.user;
             const { paymentId } = request.params;
             const { reason } = request.body || {};
-            const normalizedEmail = user.email.toLowerCase();
 
             const existing = await SettlementPayment.findById(paymentId);
             if (!existing) {
@@ -363,8 +337,8 @@ const settlementPaymentController = {
                 });
             }
 
-            const isPayee = existing.payeeEmail.toLowerCase() === normalizedEmail;
-            const isPayer = existing.payerEmail.toLowerCase() === normalizedEmail;
+            const isPayee = existing.payeeId.equals(user._id);
+            const isPayer = existing.payerId.equals(user._id);
 
             if (!isPayee && !isPayer) {
                 return response.status(403).json({
@@ -408,7 +382,7 @@ const settlementPaymentController = {
                         rejectionReason
                     }
                 },
-                { new: true }
+                { returnDocument: 'after' }
             );
 
             if (rejectedPayment) {
@@ -448,7 +422,7 @@ const settlementPaymentController = {
             }
 
             const isMember = group.membersEmail.some(
-                m => m.toLowerCase() === user.email.toLowerCase()
+                m => m.toLowerCase() === emailKey(user.email)
             );
 
             if (!isMember) {

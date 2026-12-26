@@ -1,3 +1,4 @@
+const { emailKey, caseInsensitive, validUpi } = require('../utils/identity');
 const Expense = require('../model/expense');
 const SettlementPayment = require('../model/settlementPayment');
 const User = require('../model/user');
@@ -61,14 +62,14 @@ const expenseDao = {
         }
     },
 
-    calculateGroupSettlement: async (groupId) => {
+    calculateGroupSettlement: async (groupId, session = null) => {
         try {
-            const group = await Group.findById(groupId);
-            const expenses = await Expense.find({ groupId });
+            const group = await Group.findById(groupId).session(session);
+            const expenses = await Expense.find({ groupId }).session(session);
             const confirmedPayments = await SettlementPayment.find({
                 groupId,
                 status: 'confirmed'
-            });
+            }).session(session);
 
             if (expenses.length === 0 && confirmedPayments.length === 0) {
                 return { balances: [], settlements: [] };
@@ -76,31 +77,31 @@ const expenseDao = {
 
             // Step 1: Calculate each member's net balance.
             // Positive = they are owed money (creditor), Negative = they owe money (debtor).
-            const balanceMap = {};
+            const balanceMap = Object.create(null);
 
             // Initialize all group members with zero balance
             if (group?.membersEmail && Array.isArray(group.membersEmail)) {
                 group.membersEmail.forEach(email => {
-                    if (email) balanceMap[email] = 0;
+                    if (email) balanceMap[emailKey(email)] = 0;
                 });
             }
 
             expenses.forEach(expense => {
-                const payer = expense.paidBy;
+                const payer = emailKey(expense.paidBy);
                 // The payer paid the full amount, so they are owed the total
                 balanceMap[payer] = (balanceMap[payer] || 0) + expense.amount;
 
                 expense.splits.forEach(split => {
                     // Each split member owes their share
-                    balanceMap[split.memberEmail] = (balanceMap[split.memberEmail] || 0) - split.amountOwed;
+                    balanceMap[emailKey(split.memberEmail)] = (balanceMap[emailKey(split.memberEmail)] || 0) - split.amountOwed;
                 });
             });
 
             // Adjust net balances for confirmed peer settlements:
             // Payer transferred funds out (+ net balance), Payee received funds (- net balance)
             confirmedPayments.forEach(payment => {
-                balanceMap[payment.payerEmail] = (balanceMap[payment.payerEmail] || 0) + payment.amount;
-                balanceMap[payment.payeeEmail] = (balanceMap[payment.payeeEmail] || 0) - payment.amount;
+                balanceMap[emailKey(payment.payerEmail)] = (balanceMap[emailKey(payment.payerEmail)] || 0) + payment.amount;
+                balanceMap[emailKey(payment.payeeEmail)] = (balanceMap[emailKey(payment.payeeEmail)] || 0) - payment.amount;
             });
 
             // Build the balances array for the frontend
@@ -135,10 +136,12 @@ const expenseDao = {
 
             // Look up payee UPI details for the settlement suggestions
             const creditorEmails = creditors.map(c => c.member);
-            const creditorUsers = await User.find({ email: { $in: creditorEmails } }, 'email name upiId');
-            const userMap = {};
+            const creditorUsers = await User.find({ email: { $in: creditorEmails } }, 'email name upiId')
+                .collation(caseInsensitive).session(session);
+            const userMap = new Map();
             creditorUsers.forEach(u => {
-                if (u.email) userMap[u.email.toLowerCase()] = u;
+                const key = emailKey(u.email);
+                userMap.set(key, userMap.has(key) ? null : u);
             });
 
             const settlements = [];
@@ -151,14 +154,14 @@ const expenseDao = {
 
                 if (rounded > 0) {
                     const toEmail = creditors[ci].member;
-                    const payee = userMap[toEmail.toLowerCase()];
+                    const payee = userMap.get(toEmail);
                     settlements.push({
                         from: debtors[di].member,
                         to: toEmail,
                         amount: rounded,
                         payeeName: payee?.name || toEmail,
-                        payeeUpiId: payee?.upiId || null,
-                        payeeHasUpi: Boolean(payee?.upiId && payee.upiId.trim().length > 0)
+                        payeeUpiId: validUpi(payee?.upiId) ? payee.upiId : null,
+                        payeeHasUpi: validUpi(payee?.upiId)
                     });
                 }
 
@@ -171,10 +174,9 @@ const expenseDao = {
 
             return { balances, settlements };
         } catch (error) {
-            console.log(error);
-            throw {
-                message: 'Failed to calculate settlement'
-            };
+            // Preserve MongoDB retry labels for transaction conflicts.
+            if (session) throw error;
+            throw new Error('Failed to calculate settlement', { cause: error });
         }
     }
 };

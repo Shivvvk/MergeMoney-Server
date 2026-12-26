@@ -1,6 +1,6 @@
+const { validUpi } = require('../utils/identity');
 const userDao = require('../dao/userDao');
 
-const UPI_REGEX = /^[\w.\-_]{2,256}@[a-zA-Z0-9.\-_]{2,64}$/;
 
 const usersController = {
   getUserInfo: async (request, response) => {
@@ -55,7 +55,7 @@ const usersController = {
           // Allow clearing UPI ID if sent empty
           user.upiId = undefined;
         } else {
-          if (trimmedUpi.length < 5 || trimmedUpi.length > 100 || !UPI_REGEX.test(trimmedUpi)) {
+          if (!validUpi(trimmedUpi)) {
             return response.status(400).json({
               message: 'Invalid UPI ID format. Expected format: username@bank (e.g. user@okhdfcbank)'
             });

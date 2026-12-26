@@ -1,13 +1,18 @@
+const { emailKey, caseInsensitive } = require('../utils/identity');
 const User = require('../model/user');
 
 const userDao = {
     findByEmail: async (email) => {
-        const user = await User.findOne({ email });
-        return user;
+        const key = emailKey(email);
+        if (!key) return null;
+        const matches = await User.find({ email: key }).collation(caseInsensitive).limit(2);
+        // Never silently select a different account if legacy records collide.
+        if (matches.length > 1) throw new Error('Ambiguous account email');
+        return emailKey(matches[0]?.email) === key ? matches[0] : null;
     },
 
     create: async (userData) => {
-        const newUser = new User(userData);
+        const newUser = new User({ ...userData, email: emailKey(userData.email) });
         try {
             return await newUser.save();
         } catch (error) {

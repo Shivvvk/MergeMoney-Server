@@ -1,3 +1,4 @@
+const { emailKey } = require('../utils/identity');
 const groupDao = require("../dao/groupDao");
 const userDao = require("../dao/userDao");
 
@@ -16,9 +17,9 @@ const groupController = {
             const user = request.user;
             const { name, description, membersEmail, thumbnail } = request.body;
 
-            let allMembers = [user.email];
+            let allMembers = [emailKey(user.email)];
             if (membersEmail && Array.isArray(membersEmail)) {
-                allMembers = [...new Set([...allMembers, ...membersEmail])];
+                allMembers = [...new Set([...allMembers, ...membersEmail.map(emailKey).filter(Boolean)])];
             }
 
             const newGroup = await groupDao.createGroup({

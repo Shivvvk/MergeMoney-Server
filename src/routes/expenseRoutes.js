@@ -6,6 +6,12 @@ const { createExpenseValidators, updateExpenseValidators } = require('../validat
 
 const router = express.Router();
 
+// Settlement data contains personal payment details and changes on confirmation.
+router.use(['/settlement', '/settlement-payment'], (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+});
+
 // Protect all expense routes - user must be logged in
 router.use(authMiddleware.protect);
 
